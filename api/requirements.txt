@@ -1,0 +1,8 @@
+fastapi==0.162.3
+uvicorn[standard]==0.54.0
+pydantic==2.14.3
+firebase-admin==7.7.0
+google-cloud-firestore==2.34.1
+pillow==13.0.0
+python-multipart==0.0.33
+tzdata==2026.6
