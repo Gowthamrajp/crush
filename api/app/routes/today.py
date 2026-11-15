@@ -1,4 +1,4 @@
-"""The Today screen: commitments and check-ins. Every write returns the fresh Today view."""
+"""The Today screen: goals and check-ins. Goals are stored as commitments. Every write returns the fresh Today view."""
 
 from __future__ import annotations
 

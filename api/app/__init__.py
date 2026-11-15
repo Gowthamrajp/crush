@@ -1,1 +1,1 @@
-"""CRUSH API: commitments, clans, and the two-day feed."""
+"""CRUSH API: goals, clans, goal sharing, and the two-day feed."""

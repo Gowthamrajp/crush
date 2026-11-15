@@ -43,25 +43,26 @@ def require_owner(clan_id: str, uid: str) -> dict:
 
 # Schedules and pulse -------------------------------------------------------------------
 
-def schedule_days(clan_id: str, mine: list[tuple[str, dict]]) -> list[int]:
+def schedule_days(clan_id: str, mine: list[tuple[str, dict]], shares: store.Shares) -> list[int]:
     found: set[int] = set()
-    for _, commitment in mine:
-        if clan_id in (commitment.get("clan_ids") or []):
+    for commitment_id, commitment in mine:
+        if clan_id in shares.get(commitment_id, {}):
             found.update(commitment.get("days") or [])
     return sorted(found)
 
 
-def sync_schedule(uid: str, tz: str, clan_ids, mine: list[tuple[str, dict]] | None = None) -> None:
-    """Store which weekdays this member has commitments shared with each clan.
+def sync_schedule(uid: str, tz: str, clan_ids) -> None:
+    """Store which weekdays this member has goals shared with each clan.
 
     The clan document keeps `schedule.{uid} = {tz, days}`, so the pulse ("18 of 21 showed up
     today") can be computed from one document read.
     """
-    mine = store.my_commitments(uid) if mine is None else mine
+    mine = store.my_commitments(uid)
+    shares = store.my_shares(uid)
     for clan_id in set(clan_ids):
         if not store.member_ref(clan_id, uid).get().exists:
             continue
-        store.clan_ref(clan_id).update({store.path("schedule", uid): {"tz": tz, "days": schedule_days(clan_id, mine)}})
+        store.clan_ref(clan_id).update({store.path("schedule", uid): {"tz": tz, "days": schedule_days(clan_id, mine, shares)}})
 
 
 def expected_today(schedule: dict | None, at: datetime) -> set[str]:
@@ -109,30 +110,32 @@ def new_day_card(uid: str, local_date, tz: str, at: datetime, is_comeback: bool)
 
 
 def refresh_day_cards(member: Member, clan_ids) -> None:
-    """Make a member's day cards match their check-ins after commitments change.
+    """Make a member's day cards match what each clan can see, after goals or sharing change.
 
-    A card with no remaining check-ins is deleted, with its reactions and comments. A clan
-    that newly sees a commitment already crushed today gets today's card.
+    A card with no visible check-ins left is deleted, with its reactions and comments, for
+    today and yesterday alike. A clan that newly sees a goal already crushed today gets
+    today's card, dated at that check-in. It never gets yesterday's: no backlog.
     """
     uid, tz = member.uid, member.tz
     at = days.now()
     today = days.today(tz, at)
-    mine = store.my_commitments(uid)
+    shares = store.my_shares(uid)
     for clan_id in set(clan_ids):
         if not store.member_ref(clan_id, uid).get().exists:
             continue
-        shared = [cid for cid, c in mine if clan_id in (c.get("clan_ids") or [])]
+        shared = {cid: by_clan[clan_id] for cid, by_clan in shares.items() if clan_id in by_clan}
         for day in (today, today - timedelta(days=1)):
             local = day.isoformat()
-            refs = [store.checkin_ref(cid, local) for cid in shared]
-            crushed = any(snap.exists for snap in db().get_all(refs)) if refs else False
+            refs = [store.checkin_ref(cid, local) for cid, shared_on in shared.items() if store.visible_on(shared_on, local)]
+            seen = [snap.to_dict() or {} for snap in db().get_all(refs) if snap.exists] if refs else []
             card_ref = store.item_ref(clan_id, store.day_card_id(uid, local))
             card = card_ref.get()
-            if card.exists and not crushed:
+            if card.exists and not seen:
                 card_ref.delete()
                 notify.drop_for_item(uid, clan_id, card_ref.id)
-            elif not card.exists and crushed and day == today:
-                card_ref.set(new_day_card(uid, day, tz, at, is_comeback=False))
+            elif not card.exists and seen and day == today:
+                latest = max((c.get("created_at") for c in seen if c.get("created_at")), default=at)
+                card_ref.set(new_day_card(uid, day, tz, latest, is_comeback=False))
         store.bump_clan(clan_id)
 
 
@@ -276,9 +279,8 @@ def remove_member(clan_id: str, uid: str, *, by_owner: bool = False) -> None:
     if not result["changed"]:
         return
 
-    for snap in store.commitments().where(filter=store.where("user_id", "==", uid)).stream():
-        if clan_id in ((snap.to_dict() or {}).get("clan_ids") or []):
-            snap.reference.update({"clan_ids": firestore.ArrayRemove([clan_id])})
+    # Leaving ends every goal's visibility in this clan. Rejoining starts with nothing shared.
+    store.delete_query(store.shares().where(filter=store.where("user_id", "==", uid)).where(filter=store.where("clan_id", "==", clan_id)))
     for snap in store.notifications(uid).where(filter=store.where("clan_id", "==", clan_id)).stream():
         snap.reference.delete()
 
@@ -310,6 +312,7 @@ def _scrub_reactions_and_comments(clan_id: str, uid: str) -> None:
 def _delete_clan_contents(clan_id: str, cover_path: str | None) -> None:
     store.delete_query(store.feed(clan_id))
     store.delete_query(store.members(clan_id))
+    store.delete_query(store.shares().where(filter=store.where("clan_id", "==", clan_id)))
     store.clan_signal_ref(clan_id).delete()
     delete_cover(cover_path)
 

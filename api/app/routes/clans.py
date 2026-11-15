@@ -5,9 +5,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 
 from .. import store
-from ..schemas import Category, ClanIn, IdPath, TokenIn
+from ..schemas import Category, ClanIn, ClanSharesIn, IdPath, TokenIn
 from ..security import Member, get_member
-from ..services import clans, covers, ratelimit, views
+from ..services import clans, covers, ratelimit, sharing, views
 
 router = APIRouter(prefix="/api", tags=["clans"])
 
@@ -92,6 +92,13 @@ def join_public(clan_id: IdPath, member: Member = Depends(get_member)) -> dict:
     ratelimit.hit(member.uid, "join")
     clans.join_clan(member, clan_id, None)
     return {"id": clan_id}
+
+
+@router.put("/clans/{clan_id}/shares")
+def set_shares(clan_id: IdPath, body: ClanSharesIn, member: Member = Depends(get_member)) -> dict:
+    """Choose which of your goals this clan sees: right after joining, or any time later."""
+    sharing.set_clan_goals(member, clan_id, body.commitment_ids)
+    return views.clan_view(member, clan_id)
 
 
 @router.post("/clans/{clan_id}/leave", status_code=status.HTTP_204_NO_CONTENT)

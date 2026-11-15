@@ -61,11 +61,13 @@ def today_view(member: Member) -> dict:
     today = days.today(tz, at)
     local = today.isoformat()
     mine = sorted(store.my_commitments(uid), key=lambda row: row[1].get("created_at") or at)
+    shares = store.my_shares(uid)
     refs = [store.checkin_ref(cid, local) for cid, _ in mine]
     crushed = {snap.id: snap.to_dict() or {} for snap in db().get_all(refs) if snap.exists} if refs else {}
 
     commitments = []
     for cid, c in mine:
+        shared_with = shares.get(cid, {})
         checkin = crushed.get(f"{cid}_{local}")
         until = c.get("until")
         opens_at = days.at_local_time(today, until, tz) if c.get("kind") == "break" and until else None
@@ -77,7 +79,7 @@ def today_view(member: Member) -> dict:
                 "days": c.get("days") or [],
                 "why": c.get("why") or "",
                 "until": until,
-                "clan_ids": c.get("clan_ids") or [],
+                "clan_ids": [clan_id for clan_id in member.clan_ids if clan_id in shared_with],
                 "scheduled_today": today.isoweekday() in (c.get("days") or []),
                 "crushed": checkin is not None,
                 "note": (checkin or {}).get("note"),
@@ -126,23 +128,31 @@ def clan_view(member: Member, clan_id: str) -> dict:
     people.discard(None)
     profiles = store.get_profiles(people - hidden)
 
+    # Only the goals each member chose to share with this clan, and only check-ins from the
+    # day each was shared, so sharing never reveals a backlog.
+    shared_on = {
+        share["commitment_id"]: share.get("shared_on")
+        for share in store.clan_shares(clan_id)
+        if share.get("user_id") in roster and share.get("commitment_id")
+    }
+    goal_snaps = db().get_all([store.commitments().document(cid) for cid in shared_on]) if shared_on else []
     by_user: dict[str, list[tuple[str, dict]]] = {}
-    for snap in store.commitments().where(filter=store.where("clan_ids", "array_contains", clan_id)).stream():
+    for snap in goal_snaps:
         commitment = snap.to_dict() or {}
-        if commitment.get("user_id") in roster:
+        if snap.exists and commitment.get("user_id") in roster:
             by_user.setdefault(commitment["user_id"], []).append((snap.id, commitment))
     for rows in by_user.values():
         rows.sort(key=lambda row: row[1].get("created_at") or at)
-    shared = {cid for rows in by_user.values() for cid, _ in rows}
 
     checkins: dict[str, dict] = {}
-    for chunk in store.chunked(sorted(roster), 30):
+    for chunk in store.chunked(sorted(by_user), 30):
         query = store.checkins().where(filter=store.where("user_id", "in", chunk)).where(
             filter=store.where("expires_at", ">", at)
         )
         for snap in query.stream():
             checkin = snap.to_dict() or {}
-            if checkin.get("commitment_id") in shared:
+            goal = checkin.get("commitment_id")
+            if goal in shared_on and store.visible_on(shared_on[goal], checkin.get("local_date") or ""):
                 checkins[snap.id] = checkin
 
     live_cards = {
@@ -221,6 +231,7 @@ def clan_view(member: Member, clan_id: str) -> dict:
                 cid
                 for cid, commitment in rows
                 if weekday in (commitment.get("days") or [])
+                and store.visible_on(shared_on.get(cid), local)
                 and (commitment.get("created_at") is None or commitment["created_at"] < item["day_ends_at"])
             ]
             all_crushed = bool(due) and all(f"{cid}_{local}" in checkins for cid in due)

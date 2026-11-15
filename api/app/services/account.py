@@ -19,6 +19,7 @@ def delete_account(uid: str) -> None:
     for clan_id in clan_ids:
         clans.remove_member(clan_id, uid)
 
+    store.delete_query(store.shares().where(filter=store.where("user_id", "==", uid)))
     store.delete_query(store.commitments().where(filter=store.where("user_id", "==", uid)))
     store.delete_query(store.checkins().where(filter=store.where("user_id", "==", uid)))
     store.delete_query(store.notifications(uid))

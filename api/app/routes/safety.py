@@ -40,9 +40,12 @@ def unblock(user_id: IdPath, member: Member = Depends(get_member)) -> Response:
 
 
 def _content_copy(clan_id: str, body: ReportIn) -> str:
-    """A copy of what was reported, so moderators can act after the original expires."""
+    """A copy of what was reported, so moderators can act after the original expires. It holds
+    only what the clan could see: the goals shared with it, and their check-ins."""
     profile = store.user_ref(body.user_id).get().to_dict() or {}
     lines = [f"Member: {profile.get('display_name') or 'unknown'}"]
+    shared_on = {cid: by_clan[clan_id] for cid, by_clan in store.my_shares(body.user_id).items() if clan_id in by_clan}
+    shared = [(cid, c) for cid, c in store.my_commitments(body.user_id) if cid in shared_on]
     if body.item_id:
         item = store.item_ref(clan_id, body.item_id).get().to_dict() or {}
         if body.comment_id:
@@ -51,16 +54,16 @@ def _content_copy(clan_id: str, body: ReportIn) -> str:
         elif item.get("type") == "encouragement":
             lines.append(f"Encouragement: {item.get('body')}")
         elif item.get("type") == "day":
-            for commitment_id, commitment in store.my_commitments(body.user_id):
-                if clan_id not in (commitment.get("clan_ids") or []):
+            local = item.get("local_date", "")
+            for commitment_id, commitment in shared:
+                if not store.visible_on(shared_on.get(commitment_id), local):
                     continue
-                checkin = store.checkin_ref(commitment_id, item.get("local_date", "")).get().to_dict()
+                checkin = store.checkin_ref(commitment_id, local).get().to_dict()
                 if checkin:
                     lines.append(f"Check-in: {commitment.get('title')} | note: {checkin.get('note') or ''}")
     else:
-        for _, commitment in store.my_commitments(body.user_id):
-            if clan_id in (commitment.get("clan_ids") or []):
-                lines.append(f"Commitment: {commitment.get('title')} | why: {commitment.get('why') or ''}")
+        for _, commitment in shared:
+            lines.append(f"Goal: {commitment.get('title')} | why: {commitment.get('why') or ''}")
     return "\n".join(lines)[:4000]
 
 

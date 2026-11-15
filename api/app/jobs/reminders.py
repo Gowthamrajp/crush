@@ -43,7 +43,7 @@ def run() -> int:
         push.send(
             snap.id,
             title="Still time to crush today.",
-            body="Your commitments for today are waiting.",
+            body="Your goals for today are waiting.",
             link="/",
             tag="daily-reminder",
             kind="reminder",

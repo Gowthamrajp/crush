@@ -9,7 +9,8 @@ Collections
     members/{uid}
     feed/{item_id}                  short-lived: day cards, encouragements, join notices
   clan_signals/{clan_id}            {version} the client listens to for live updates
-  commitments/{id}
+  commitments/{id}                  goals (the app calls them goals; the data keeps the old name)
+  commitment_shares/{commitment_id}_{clan_id}   which clans see which goals, and from which day
   checkins/{commitment_id}_{local_date}   short-lived
   blocks/{blocker}_{blocked}
   reports/{id}                      kept until resolved, 30 days at most
@@ -74,6 +75,36 @@ def item_ref(clan_id: str, item_id: str):
 
 def commitments():
     return db().collection("commitments")
+
+
+def shares():
+    return db().collection("commitment_shares")
+
+
+def share_ref(commitment_id: str, clan_id: str):
+    return shares().document(f"{commitment_id}_{clan_id}")
+
+
+Shares = dict[str, dict[str, str]]
+"""Which clans see each goal: {commitment_id: {clan_id: shared_on}}."""
+
+
+def my_shares(uid: str, transaction=None) -> Shares:
+    out: Shares = {}
+    for snap in shares().where(filter=where("user_id", "==", uid)).stream(transaction=transaction):
+        share = snap.to_dict() or {}
+        out.setdefault(share.get("commitment_id", ""), {})[share.get("clan_id", "")] = share.get("shared_on") or ""
+    return out
+
+
+def clan_shares(clan_id: str) -> list[dict]:
+    return [snap.to_dict() or {} for snap in shares().where(filter=where("clan_id", "==", clan_id)).stream()]
+
+
+def visible_on(shared_on: str | None, local_date: str) -> bool:
+    """A clan sees a goal's check-in only from the day the goal was shared with it, so
+    sharing never publishes a backlog. Dates are ISO strings, which compare in order."""
+    return bool(shared_on) and shared_on <= local_date
 
 
 def checkins():

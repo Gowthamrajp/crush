@@ -122,6 +122,17 @@ class CommitmentIn(Body):
         return self
 
 
+class ClanSharesIn(Body):
+    """Exactly which of the member's goals one clan sees. Empty shares nothing."""
+
+    commitment_ids: list[Id] = Field(default_factory=list, max_length=100)
+
+    @field_validator("commitment_ids")
+    @classmethod
+    def _unique(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+
 class CheckinIn(Body):
     commitment_id: Id
     note: Text(280) = ""
