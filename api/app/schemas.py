@@ -12,7 +12,6 @@ from . import days
 
 Kind = Literal["build", "break"]
 Category = Literal["fitness", "reading", "learning", "focus", "detox", "money", "mind", "quitting", "discipline", "other"]
-Visibility = Literal["public", "private"]
 ReactionKind = Literal["appreciate", "inspired", "proud", "keep_going", "welcome"]
 
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,200}$"
@@ -146,7 +145,9 @@ class ClanIn(Body):
     name: Text(40, 2, single_line=True)
     description: Text(280) = ""
     category: Category
-    visibility: Visibility
+    # Every clan is invite-only. Older versions of the app still send this, so it's accepted
+    # and ignored.
+    visibility: Literal["public", "private"] | None = None
 
 
 class TokenIn(Body):

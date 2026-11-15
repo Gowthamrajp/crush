@@ -1,11 +1,15 @@
-"""Clans: create, view, edit, invite, join, leave, remove members, and discover."""
+"""Clans: create, view, edit, invite, join, leave, and remove members.
+
+Every clan is invite-only. Nothing lists clans to people outside them, and the only way in is
+an invite token.
+"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 
 from .. import store
-from ..schemas import Category, ClanIn, ClanSharesIn, IdPath, TokenIn
+from ..schemas import ClanIn, ClanSharesIn, IdPath, TokenIn
 from ..security import Member, get_member
 from ..services import clans, covers, ratelimit, sharing, views
 
@@ -20,7 +24,7 @@ def list_clans(member: Member = Depends(get_member)) -> list[dict]:
 @router.post("/clans", status_code=status.HTTP_201_CREATED)
 def create_clan(body: ClanIn, member: Member = Depends(get_member)) -> dict:
     ratelimit.hit(member.uid, "clan_create")
-    clan_id = clans.create_clan(member, body.name, body.description, body.category, body.visibility)
+    clan_id = clans.create_clan(member, body.name, body.description, body.category)
     return {"id": clan_id}
 
 
@@ -33,13 +37,7 @@ def read_clan(clan_id: IdPath, member: Member = Depends(get_member)) -> dict:
 def update_clan(clan_id: IdPath, body: ClanIn, member: Member = Depends(get_member)) -> dict:
     clans.require_owner(clan_id, member.uid)
     store.clan_ref(clan_id).update(
-        {
-            "name": body.name,
-            "name_lower": body.name.lower(),
-            "description": body.description,
-            "category": body.category,
-            "visibility": body.visibility,
-        }
+        {"name": body.name, "description": body.description, "category": body.category}
     )
     store.bump_clan(clan_id)
     return views.clan_view(member, clan_id)
@@ -87,13 +85,6 @@ def accept_invite(body: TokenIn, member: Member = Depends(get_member)) -> dict:
     return {"id": clan.id}
 
 
-@router.post("/clans/{clan_id}/join")
-def join_public(clan_id: IdPath, member: Member = Depends(get_member)) -> dict:
-    ratelimit.hit(member.uid, "join")
-    clans.join_clan(member, clan_id, None)
-    return {"id": clan_id}
-
-
 @router.put("/clans/{clan_id}/shares")
 def set_shares(clan_id: IdPath, body: ClanSharesIn, member: Member = Depends(get_member)) -> dict:
     """Choose which of your goals this clan sees: right after joining, or any time later."""
@@ -117,12 +108,3 @@ def remove_member(clan_id: IdPath, user_id: IdPath, member: Member = Depends(get
         raise HTTPException(status.HTTP_404_NOT_FOUND, "They're not in this clan.")
     clans.remove_member(clan_id, user_id, by_owner=True)
     return views.clan_view(member, clan_id)
-
-
-@router.get("/discover")
-def discover(
-    q: str = Query("", max_length=60),
-    category: Category | None = None,
-    member: Member = Depends(get_member),
-) -> list[dict]:
-    return views.discover(member, q, category)

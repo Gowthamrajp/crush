@@ -141,7 +141,8 @@ def refresh_day_cards(member: Member, clan_ids) -> None:
 
 # Membership ------------------------------------------------------------------------------
 
-def create_clan(member: Member, name: str, description: str, category: str, visibility: str) -> str:
+def create_clan(member: Member, name: str, description: str, category: str) -> str:
+    """Start a clan. Every clan is invite-only: people join with its invite link."""
     uid, tz = member.uid, member.tz
     at = days.now()
     clan_ref = store.clans().document()
@@ -156,10 +157,8 @@ def create_clan(member: Member, name: str, description: str, category: str, visi
             clan_ref,
             {
                 "name": name,
-                "name_lower": name.lower(),
                 "description": description,
                 "category": category,
-                "visibility": visibility,
                 "invite_token": new_invite_token(),
                 "owner_id": uid,
                 "member_count": 1,
@@ -178,8 +177,8 @@ def create_clan(member: Member, name: str, description: str, category: str, visi
     return clan_ref.id
 
 
-def join_clan(member: Member, clan_id: str, token: str | None) -> bool:
-    """Join a public clan, or any clan with its invite token. Returns False if already a member."""
+def join_clan(member: Member, clan_id: str, token: str) -> bool:
+    """Join a clan with its invite token, the only way in. Returns False if already a member."""
     uid, tz = member.uid, member.tz
     at = days.now()
     today = days.today(tz, at)
@@ -194,11 +193,8 @@ def join_clan(member: Member, clan_id: str, token: str | None) -> bool:
         if not clan_snap.exists:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "That clan doesn't exist anymore.")
         clan = clan_snap.to_dict() or {}
-        if token is not None:
-            if not secrets.compare_digest(str(clan.get("invite_token") or ""), token):
-                raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite link has been reset. Ask for a new one.")
-        elif clan.get("visibility") != "public":
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "This clan is invite-only.")
+        if not token or not secrets.compare_digest(str(clan.get("invite_token") or ""), token):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "This invite link has been reset. Ask for a new one.")
         if uid in (clan.get("removed_ids") or []):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't rejoin this clan.")
         if member_ref.get(transaction=tx).exists:
@@ -207,7 +203,7 @@ def join_clan(member: Member, clan_id: str, token: str | None) -> bool:
         if len(user.get("clan_ids") or []) >= MAX_CLANS_PER_MEMBER:
             raise HTTPException(status.HTTP_409_CONFLICT, "You're in 5 clans already. Leave one to join another.")
         if int(clan.get("member_count") or 0) >= MAX_MEMBERS:
-            raise HTTPException(status.HTTP_409_CONFLICT, "This clan is full. Try a similar one, or start your own.")
+            raise HTTPException(status.HTTP_409_CONFLICT, "This clan is full. Ask its owner, or start your own.")
 
         tx.set(member_ref, {"user_id": uid, "role": "member", "joined_at": at})
         tx.update(

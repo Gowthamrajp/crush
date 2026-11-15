@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime
 
 from fastapi import HTTPException, status
@@ -36,7 +35,6 @@ def clan_summary(clan_id: str, clan: dict, at: datetime, role: str | None = None
         "name": clan.get("name"),
         "description": clan.get("description") or "",
         "category": clan.get("category") or "other",
-        "visibility": clan.get("visibility") or "private",
         "cover_url": clan.get("cover_url"),
         "member_count": int(clan.get("member_count") or 0),
         "role": role,
@@ -286,7 +284,6 @@ def clan_view(member: Member, clan_id: str) -> dict:
             "name": clan.get("name"),
             "description": clan.get("description") or "",
             "category": clan.get("category") or "other",
-            "visibility": clan.get("visibility") or "private",
             "cover_url": clan.get("cover_url"),
             "member_count": int(clan.get("member_count") or 0),
             "role": membership.get("role") or "member",
@@ -297,51 +294,6 @@ def clan_view(member: Member, clan_id: str) -> dict:
         "members": members,
         "feed": feed,
     }
-
-
-def discover(member: Member, q: str, category: str | None) -> list[dict]:
-    at = days.now()
-    query = store.clans().where(filter=store.where("visibility", "==", "public"))
-    if category:
-        query = query.where(filter=store.where("category", "==", category))
-    needle = q.strip().lower()
-    rows = []
-    for snap in query.limit(300).stream():
-        clan = snap.to_dict() or {}
-        text = f"{clan.get('name_lower') or ''} {(clan.get('description') or '').lower()}"
-        if needle and needle not in text:
-            continue
-        rows.append((snap.id, clan))
-    rows.sort(key=lambda row: (-int(row[1].get("member_count") or 0), row[1].get("name_lower") or ""))
-    rows = rows[:20]
-    hidden = store.hidden_users(member.uid)
-
-    def lookups(row: tuple[str, dict]) -> tuple[int, list[str]]:
-        clan_id, _ = row
-        showed = clans.showed_up_today(clan_id, at)
-        first = [s.id for s in store.members(clan_id).order_by("joined_at").limit(6).stream() if s.id not in hidden]
-        return showed, first[:3]
-
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        extras = list(pool.map(lookups, rows))
-    profiles = store.get_profiles(uid for _, first in extras for uid in first)
-    joined = set(member.clan_ids)
-    out = []
-    for (clan_id, clan), (showed, first) in zip(rows, extras):
-        out.append(
-            {
-                "id": clan_id,
-                "name": clan.get("name"),
-                "description": clan.get("description") or "",
-                "category": clan.get("category") or "other",
-                "cover_url": clan.get("cover_url"),
-                "member_count": int(clan.get("member_count") or 0),
-                "pulse": clans.pulse(clan, showed, at),
-                "avatars": [store.person(uid, profiles.get(uid)) for uid in first if uid in profiles],
-                "joined": clan_id in joined,
-            }
-        )
-    return out
 
 
 def find_by_token(token: str):
