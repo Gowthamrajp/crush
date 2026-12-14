@@ -1,0 +1,14 @@
+node_modules/
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+*.local
+.recovery/
+.DS_Store
+Thumbs.db

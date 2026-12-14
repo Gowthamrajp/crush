@@ -1,0 +1,22 @@
+rules_version = '2';
+
+// The browser never reads or writes CRUSH data directly. Everything goes through the API,
+// which enforces membership, blocks, and the two-day window. The only exceptions are the
+// signal documents, which hold nothing but a version number the app watches to know when
+// to refetch.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /clan_signals/{clanId} {
+      allow read: if request.auth != null
+        && exists(/databases/$(database)/documents/clans/$(clanId)/members/$(request.auth.uid));
+    }
+
+    match /user_signals/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,11 @@
+rules_version = '2';
+
+// Clan covers are uploaded through the API, which re-encodes every image. Clients get no
+// direct access. Covers are shown through download-token URLs, which don't use these rules.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
